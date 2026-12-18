@@ -235,10 +235,10 @@ function to_adj_list(edges, n)
     return adj
 end
 
-m = 500
+m = 6143
 l = 3000
 
-Random.seed!(38)
+Random.seed!(10)
 println("computing Doob h-transform...")
 h = compute_doob_h(m)
 println("sampling conditioned walk...")
