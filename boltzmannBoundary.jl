@@ -235,116 +235,6 @@ function to_adj_list(edges, n)
     return adj
 end
 
-#= Original GLMakie visualizer
-```
-Visualizer
-```
-function animal(bdry, bulk, edges, adj, start; slowness=.1, tol=1e-8)
-    tutte = [bdry; bulk]
-    l = length(bdry) - 1
-    n = length(tutte)
-    
-    fig = Figure(size = (800, 800))
-    ax = Axis(fig[1, 1], aspect = 1, title = "Tutte Embedding")
-    
-    # circle
-    θ = range(0, 2*pi; length=n)
-    lines!(ax, cos.(θ), sin.(θ), color=:black, linewidth=1)
-    
-    # boundary vertices
-    scatter!(ax, real.(bdry), imag.(bdry), color=:red, markersize=8)
-    
-    # edges
-    edges_vis = filter(e->abs(tutte[e[1]]-tutte[e[2]])>tol, edges)
-    m_vis = length(edges_vis)
-    println(m_vis)
-    println(length(edges))
-    x_lines = Vector{Float32}(undef, 3*m_vis)
-    y_lines = Vector{Float32}(undef, 3*m_vis)
-    for (k, (i,j)) in enumerate(edges_vis)
-        idx = 3*(k-1) + 1
-        x_lines[idx]     = real(tutte[i])
-        x_lines[idx + 1] = real(tutte[j])
-        x_lines[idx + 2] = NaN
-        y_lines[idx]     = imag(tutte[i])
-        y_lines[idx + 1] = imag(tutte[j])
-        y_lines[idx + 2] = NaN
-    end
-    lines!(ax, x_lines, y_lines, color=:blue, linewidth=.15)
-    
-    # walker and trail
-    walker = Observable(Point2f(real(tutte[start]), imag(tutte[start])))
-    scatter!(ax, walker, color=:orange, markersize=12)
-    trail = Observable(Point2f[])
-    lines!(ax, trail, color=:orange, linewidth=2)
-
-    # zoom controls
-    smoothed = Observable((-1.0, 1.0, -1.0, 1.0))
-    min_zoom = 1e-8
-    max_zoom = 1.05
-    zoom = Observable(max_zoom)
-    zoom_slider = Slider(fig[2, 1], range = 0:0.01:1, startvalue = 0, width = 400)
-    on(zoom_slider.value) do v
-        zoom[] = min_zoom * (max_zoom/min_zoom)^(1-v)
-    end
-    function update_limits!(p)
-        z = zoom[]
-        target = z == max_zoom ? (-z,z,-z,z) : (p[1]-z, p[1]+z, p[2]-z, p[2]+z)
-        alpha = 0.1  # smoothing factor
-        smoothed[] = (
-            smoothed[][1] + alpha*(target[1]-smoothed[][1]),
-            smoothed[][2] + alpha*(target[2]-smoothed[][2]),
-            smoothed[][3] + alpha*(target[3]-smoothed[][3]),
-            smoothed[][4] + alpha*(target[4]-smoothed[][4]),
-        )
-        ax.limits[] = smoothed[]
-    end
-
-    # speed controls
-    min_spf = 1 # steps per frame
-    max_spf = 10000
-    spf = Observable(min_spf)
-    speed_slider = Slider(fig[3, 1], range = 0:0.01:1, startvalue = 0, width = 400)
-    on(speed_slider.value) do v
-        spf[] = round(min_spf * (max_spf/min_spf)^v)
-    end
-
-    # animate walker
-    # current = rand(l+2:n)
-    current = start
-    steps_per_frame = 1
-    @async begin
-        while true
-            point = (0,0)
-            for _ in 1:steps_per_frame
-                current = rand(adj[current])
-                point = Point2f(real(tutte[current]), imag(tutte[current]))
-                push!(trail[], point)
-                if current <= l+1
-                    break
-                end
-            end
-            walker[] = point
-            notify(trail)
-            update_limits!(point)
-            steps_per_frame = spf[]
-            if current <= l+1
-                sleep(1)
-                trail[] = Point2f[]
-                # current = rand(l+2:n)
-                current = start
-            end
-            sleep(slowness)
-        end
-    end
-
-    display(fig)
-    return fig
-end
-
-=#
-include("export_map.jl")
-
 m = 500
 l = 3000
 
@@ -364,11 +254,7 @@ bdry, bulk, center = tutte_embed(lap, n, l)
 println("converting to adjacency list...")
 adj = to_adj_list(simple_edges, n)
 
-# println("plotting...")
-# fig = animal(bdry, bulk, simple_edges, adj, center)
+# export_map written by GPT-6.3 Astra
+println("exporting map...")
+include("export_map.jl")
 export_map(path, bdry, bulk, simple_edges, adj, center)
-
-# xs = first.(path)
-# ys = last.(path)
-# lines(xs, ys)
-# Bug: breaks when there are no interior vertices

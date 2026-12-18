@@ -1,1 +1,1 @@
-This simulation implements the model from Nina Holden’s [*The Tutte embedding of tree-weighted planar maps converges to Liouville quantum gravity*](https://arxiv.org/abs/2610.10501).
+This simulation implements the random planar map model from Nina Holden’s [*The Tutte embedding of tree-weighted planar maps converges to Liouville quantum gravity*](https://arxiv.org/abs/2610.10501). The files `export_map.jl` and `tutte-template.html` were written by GPT-6.3 Astra.
