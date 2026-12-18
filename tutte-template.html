@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tutte embedding and Mullin encoding</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#182c46;font:14px/1.4 system-ui,sans-serif;background:white}main{max-width:1380px;margin:0 auto;padding:clamp(10px,2vw,24px)}.frame{border:1px solid #ced9e4;border-radius:0;overflow:hidden;background:#fff}
+.pane{min-width:0;padding:14px 16px 8px}
+h2{margin:0;font-size:16px;letter-spacing:-.3px}small,.muted{color:#51647c;font-size:12px}header,.bar,.view,.legend{display:flex;align-items:center;gap:8px}header,.legend{justify-content:space-between;flex-wrap:wrap}header{margin-bottom:6px}
+.chart{position:relative;width:100%;aspect-ratio:1;max-height:max(300px,calc(100dvh - 210px))}
+canvas{position:absolute;inset:0;width:100%;height:100%}#map,#path{touch-action:none;cursor:grab}#map:active,#path:active{cursor:grabbing}
+button,select{background:white;color:#1b3958;font:inherit;font-size:13px;font-weight:520;border:1px solid #cdd8e3;border-radius:0;min-height:32px;padding:4px 9px;cursor:pointer}
+button:hover,select:hover{background:#e7eff7}button:focus-visible,input:focus-visible,canvas:focus-visible{outline:2px solid #147d99;outline-offset:1px}
+.legend{font-size:12px;margin:10px 0 5px;min-height:30px;gap:4px}.key:before{content:'';display:inline-block;width:9px;height:9px;background:#ce4609;border-radius:50%;margin-right:5px}.bar{padding:12px 14px;background:#f5f8fb;border-top:1px solid #dce3ec;flex-wrap:wrap;gap:10px}
+#play{background:#163d65;color:white;min-width:83px;border-color:#163d65}#play:hover{background:#285782}input{accent-color:#1b5984}#time{flex:1;min-width:90px;margin:0;cursor:pointer}label{display:flex;align-items:center;font-size:13px;gap:4px}output{font-variant-numeric:tabular-nums}#count{min-width:103px;text-align:center;font-size:12px}
+p{margin:10px 0 0;font-size:13px;color:#455a73}#zoom{font-size:12px;font-weight:600}
+main{max-width:960px}
+[hidden]{display:none!important}
+html{scrollbar-gutter:stable}
+#switchView{width:13em;min-height:36px;touch-action:manipulation}
+
+.chart{max-height:max(240px,calc(100dvh - 245px))}
+
+.bar{display:grid;grid-template-columns:auto 1.2fr 1fr;gap:18px}
+.actions,.timeline,.speed{display:flex;align-items:center;gap:7px}
+.timeline,.speed{min-width:0;font-size:12px}
+#time,#speed{margin:0;width:0;min-width:0;flex:1;cursor:pointer}
+#rate,#count{min-width:82px;text-align:right}
+#full{margin-left:auto;font-size:17px}
+:fullscreen main{max-width:none;padding:8px}
+
+:fullscreen main>p{display:none}
+:fullscreen .chart{max-height:calc(100dvh - 205px)}
+@media(max-width:1050px){
+.bar{grid-template-columns:auto 1fr;gap:8px 18px}
+.actions{grid-row:span 2}
+.timeline,.speed{display:grid;grid-template-columns:36px 1fr 88px}
+#time,#speed{width:100%}
+}
+@media(max-width:820px){
+.pane{padding:10px 8px 4px}
+header{flex-direction:column;align-items:flex-start;gap:1px}
+h2{font-size:14px}
+.legend{margin:5px 0;gap:3px}
+.bar{grid-template-columns:1fr;padding:10px 12px;gap:10px}
+.actions{grid-row:auto}
+button{padding:4px 9px}
+#play{min-width:76px}
+}
+@media(max-width:439px){
+.plots{display:block}
+
+header{flex-direction:row}
+}
+#follow[aria-pressed="true"]{background:#163d65;color:white;border-color:#163d65}
+@media(max-width:380px){.actions{gap:4px}.actions button{padding:4px 6px}#play{min-width:65px}}
+#pathZoom{font-size:12px;font-weight:600}
+button:disabled,.bar:has(#play:disabled) label{opacity:.45;cursor:default}
+@media(max-width:550px){
+.actions{display:grid;grid-template-columns:auto auto 1fr auto}
+#follow{grid-row:2;grid-column:1}
+#switchView{grid-row:2;grid-column:2/4;width:100%}
+#full{grid-row:1;grid-column:4}
+:fullscreen .chart{max-height:max(160px,calc(100dvh - 295px))}
+}
+html.embedded:not(:fullscreen) main{padding:0}
+html.embedded:not(:fullscreen) .chart{max-height:340px}
+</style></head>
+<body><main><div class="frame"><div class="plots">
+<section class="pane" id="embedding"><header><h2>Tutte embedding</h2><small id="size"></small></header>
+<div class="chart"><canvas id="graph"></canvas><canvas id="map" tabindex="0" aria-label="Planar map and random walk. Use plus or minus to zoom, arrow keys to pan, and Home to reset."></canvas>
+</div>
+<div class="legend"><span class="key">Random walk</span><output id="zoom"></output></div></section>
+
+<section class="pane encoding" id="encoding" hidden><header><h2>Encoding walk</h2><small id="steps"></small></header>
+<div class="chart"><canvas id="path" tabindex="0" aria-label="Conditioned lattice walk from the horizontal axis to the origin"></canvas></div>
+<div class="legend"><span class="muted" style="display:flex;align-items:center;gap:6px">Start <span style="background:linear-gradient(90deg,#0a9187,#223e6c);height:4px;width:52px"></span> End</span><output id="pathZoom"></output></div></section>
+</div>
+<div class="bar"><div class="actions">
+<button id="play">▶ Play</button><button id="reset" title="Rewind walk and fit map">Reset</button>
+<button id="home">Fit</button><button id="follow" aria-pressed="false">Follow</button><button id="switchView">View encoding walk</button><button id="full" aria-label="Toggle fullscreen" title="Fullscreen">⛶</button></div>
+<label class="timeline">Step <input type="range" id="time" aria-label="Random walk step" min="0" value="0"><output id="count"></output></label>
+<label class="speed">Speed <input id="speed" type="range" min="0" max="1000" value="500" aria-label="Walk speed"><output id="rate" for="speed">150 steps/s</output></label>
+</div></div>
+<p>Scroll or pinch to zoom. Drag to pan.</p>
+
+</main><script>
+/*MAP_DATA*/
+if(parent!==window)document.documentElement.classList.add('embedded');
+const $=id=>document.getElementById(id),fmt=n=>n.toLocaleString('en-US');
+
+function decode(i,T){const str=atob(raw[i]),a=new Uint8Array(str.length);for(let j=0;j<a.length;j++)a[j]=str.charCodeAt(j);return new T(a.buffer)}
+const z=decode(0,Float64Array),edges=decode(1,Uint32Array),walk=decode(2,Uint32Array),steps=raw[3],end=walk.length-1;
+raw.length=0;
+const xy=new Int32Array(2*steps.length+2);
+let x=B-1,y=0,xmax=x,ymax=0;
+xy[0]=x;
+for(let i=1;i<=steps.length;i++){
+ switch(steps[i-1]){case 'R': x++;break;case 'L':x--;break;case 'U':y++;break;case 'D':y--;}
+ xy[2*i]=x;xy[2*i+1]=y;xmax=Math.max(xmax,x);ymax=Math.max(ymax,y)
+}
+$('size').textContent=fmt(z.length/2-B)+' interior vertices · '+fmt(B)+' boundary vertices';$('steps').textContent=fmt(steps.length)+' steps';
+$('time').max=end;
+const ctx={},dim={};
+let zoom=1,cx=0,cy=0,step=Math.floor(end*.4),playing=false,raf=0,last=0,credit=0;
+const orange='#d44708';
+function dot(c,x,y,r,col){c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fillStyle=col;c.fill();c.lineWidth=1.6;c.strokeStyle='white';c.stroke()}
+function setup(id){const el=$(id),w=el.clientWidth,h=el.clientHeight,d=Math.min(3,devicePixelRatio||1);
+ el.width=Math.round(w*d);el.height=Math.round(h*d);
+ const c=el.getContext('2d');c.scale(d,d);ctx[id]=c;dim[id]=[w,h];}
+function coords(){const [w,h]=dim.map;return [w,h,(Math.min(w,h)/2-10)*zoom]}
+function graph(){
+ const c=ctx.graph,[w,h,s]=coords();c.clearRect(0,0,w,h);
+ c.lineWidth=1.3;c.strokeStyle='#55738c';c.beginPath();c.arc(w/2-cx*s,h/2+cy*s,s,0,2*Math.PI);c.stroke();
+ c.lineWidth=.75;c.strokeStyle='#346aab';c.beginPath();
+ for(let k=0;k<edges.length;k+=2){
+  const a=2*edges[k],b=2*edges[k+1],x1=w/2+(z[a]-cx)*s,y1=h/2-(z[a+1]-cy)*s,x2=w/2+(z[b]-cx)*s,y2=h/2-(z[b+1]-cy)*s;
+  if((x1<0&&x2<0)||(x1>w&&x2>w)||(y1<0&&y2<0)||(y1>h&&y2>h)||Math.abs(x1-x2)+Math.abs(y1-y2)<.08)continue;
+  c.moveTo(x1,y1);c.lineTo(x2,y2)
+ } c.stroke();
+ c.fillStyle='#143f72';for(let k=0;k<2*B;k+=2){const x=w/2+(z[k]-cx)*s,y=h/2-(z[k+1]-cy)*s;if(x>=0&&x<w&&y>=0&&y<h){c.beginPath();c.arc(x,y,2.2,0,7);c.fill()}}
+ $('zoom').textContent=zoom.toLocaleString('en-US',{maximumFractionDigits:1})+'×'
+}
+let pathZoom=1,pathX=0,pathY=0;
+function pathScale(){
+ const [w,h]=dim.path,pad=w<220?18:52;
+ return pathZoom*Math.min((w-pad)/xmax,(h-pad)/ymax);
+}
+function fitPath(){pathX=pathY=0;pathZoom=1;encoding()}
+function panPath(dx,dy){pathX-=dx/pathScale();pathY+=dy/pathScale()}
+function zoomPath(f,x=0,y=0){
+ const next=Math.max(1,Math.min(512,pathZoom*f));
+ if(next===1)return fitPath();
+ const ratio=pathZoom/next-1,compact=dim.path[0]<220;
+ panPath((x-(compact?0:10))*ratio,(y+(compact?0:7))*ratio);
+ pathZoom=next;encoding();
+}
+function encoding(){
+ const c=ctx.path,[w,h]=dim.path,compact=w<220,sc=pathScale();
+ c.clearRect(0,0,w,h);
+ $('pathZoom').textContent=pathZoom.toLocaleString('en-US',{maximumFractionDigits:1})+'×';
+ const ox=(w-xmax*sc)/2-pathX*sc+(compact?0:10),oy=(h+ymax*sc)/2+pathY*sc-(compact?0:7);
+ const px=i=>ox+xy[2*i]*sc,py=i=>oy-xy[2*i+1]*sc;
+ if(!compact){
+ c.font='11px system-ui';c.fillStyle='#536d83';c.strokeStyle='#dfe8ef';c.lineWidth=1;
+ const tick=Math.max(1,Math.ceil(Math.max(xmax,ymax)/4/10)*10);
+ for(let j=0;j<=xmax;j+=tick){c.beginPath();c.moveTo(ox+j*sc,oy);c.lineTo(ox+j*sc,oy-ymax*sc);c.stroke();c.textAlign='center';c.fillText(j,ox+j*sc,oy+17)}
+ for(let j=0;j<=ymax;j+=tick){c.beginPath();c.moveTo(ox,oy-j*sc);c.lineTo(ox+xmax*sc,oy-j*sc);c.stroke();c.textAlign='right';if(j)c.fillText(j,ox-7,oy-j*sc+4)}
+ }
+ c.lineWidth=Math.max(.8,Math.min(1.6,sc));c.lineJoin='round';
+ const colors=['#0a9187','#098785','#107f88','#15758a','#1c6b8e','#1b5983','#204e77','#223e6c'];
+ for(let j=0;j<colors.length;j++){const a=Math.floor(j*steps.length/8),b=Math.floor((j+1)*steps.length/8);c.beginPath();c.moveTo(px(a),py(a));for(let i=a+1;i<=b;i++)c.lineTo(px(i),py(i));c.strokeStyle=colors[j];c.stroke()}
+ dot(c,px(0),py(0),4,colors[0]);
+ dot(c,px(steps.length),py(steps.length),4,colors[7]);
+}
+// Match the Julia camera's 10% correction every 100 ms, interpolated between updates.
+let cameraFrame=0,cameraTime=0;
+const following=()=>$('follow').getAttribute('aria-pressed')==='true';
+function setFollow(active){$('follow').setAttribute('aria-pressed',String(active))}
+function followCamera(now){
+ cameraFrame=0;
+ if(!following()||zoom===1)return;
+ const i=2*walk[step],dx=z[i]-cx,dy=z[i+1]-cy;
+ const alpha=Math.hypot(dx,dy)*coords()[2]<0.1 ? 1 : 1-Math.pow(.9,Math.max(0,now-cameraTime)/100);
+ cx+=alpha*dx;cy+=alpha*dy;
+ draw(true,now);
+}
+function draw(redraw=false,now=performance.now()){
+ if(following()&&zoom>1){
+  if(!cameraFrame&&(cx!==z[2*walk[step]]||cy!==z[2*walk[step]+1])){
+   cameraTime=now;
+   cameraFrame=requestAnimationFrame(followCamera);
+  }
+ }else{
+  cancelAnimationFrame(cameraFrame);cameraFrame=0;
+ }
+ const c=ctx.map,[w,h,s]=coords(),a=2*walk[step];
+
+ if(redraw)graph();
+ c.clearRect(0,0,w,h);c.beginPath();
+ for(let j=0;j<=step;j++){const i=2*walk[j];c.lineTo(w/2+(z[i]-cx)*s,h/2-(z[i+1]-cy)*s)}
+ c.strokeStyle=orange;c.lineWidth=2.1;c.lineJoin='round';c.stroke();
+ dot(c,w/2+(z[a]-cx)*s,h/2-(z[a+1]-cy)*s,5.5,orange);
+ $('count').textContent=fmt(step)+' / '+fmt(end);$('time').value=step
+}
+$('switchView').onclick=()=>{
+ const showEncoding=$('encoding').hidden;
+ pause();
+ cancelAnimationFrame(cameraFrame);cameraFrame=0;
+ $('embedding').hidden=showEncoding;
+ $('encoding').hidden=!showEncoding;
+ for(const id of ['play','reset','follow','time','speed'])$(id).disabled=showEncoding;
+ $('switchView').textContent=showEncoding?'View Tutte embedding':'View encoding walk';
+ resize();
+};
+function resize(){
+ if($('encoding').hidden){setup('graph');setup('map');draw(true)}
+ else{setup('path');encoding()}
+
+ if(parent!==window&&!document.fullscreenElement)parent.postMessage({tutteHeight:document.querySelector('main').offsetHeight},'*')}
+new ResizeObserver(resize).observe(document.querySelector("main"));resize();
+function pause(){cancelAnimationFrame(raf);playing=false;$('play').textContent=step===end?'↻ Replay':'▶ Play'}
+let stepsPerSecond;
+function updateSpeed(){
+ const t=($('speed').value-500)/500;
+ stepsPerSecond=Math.round(150*Math.pow(t<0?10:20,t));
+ $('rate').textContent=fmt(stepsPerSecond)+' steps/s';
+ $('speed').setAttribute('aria-valuetext',fmt(stepsPerSecond)+' steps per second');
+}
+$('speed').oninput=updateSpeed;
+updateSpeed();
+function frame(now){if(!playing)return;credit+=Math.min(100,now-last)*stepsPerSecond/1000;last=now;
+ if(credit>=1){step=Math.min(end,step+Math.floor(credit));credit%=1;draw()}
+ if(step===end)pause();else raf=requestAnimationFrame(frame)}
+$('play').onclick=()=>{if(playing)return pause();if(step===end)step=0;last=performance.now();credit=0;playing=true;$('play').textContent='Ⅱ Pause';raf=requestAnimationFrame(frame)};
+$('time').oninput=()=>{step=+$('time').value;pause();draw()};
+function fit(){zoom=1;cx=cy=0;setFollow(false);draw(true)}
+$('home').onclick=()=>$('encoding').hidden?fit():fitPath();$('reset').onclick=()=>{step=0;pause();fit()};
+$('follow').onclick=()=>{setFollow(!following());if(following()&&zoom===1)zoom=6;draw(true)};
+$('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.();
+if(!document.fullscreenEnabled)$('full').hidden=true;
+function adjust(f,x=0,y=0){const s=coords()[2],next=Math.max(1,Math.min(1e7,zoom*f));cx+=x/s*(1-zoom/next);cy-=y/s*(1-zoom/next);zoom=next;if(zoom===1){cx=cy=0;setFollow(false)}draw(true)}
+
+function panMap(x,y){setFollow(false);cx-=x/coords()[2];cy+=y/coords()[2]}
+function navigation(map,adjust,pan,fit,redraw){
+const pointers=new Map();
+map.onwheel=e=>{e.preventDefault();const r=map.getBoundingClientRect();adjust(Math.exp(-Math.max(-.7,Math.min(.7,e.deltaY*(e.deltaMode?16:1)*.003))),e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2)};
+
+map.onpointerdown=e=>{map.setPointerCapture(e.pointerId);pointers.set(e.pointerId,e)};
+map.onpointerup=map.onpointercancel=map.onlostpointercapture=e=>pointers.delete(e.pointerId);
+map.onpointermove=e=>{const old=pointers.get(e.pointerId);if(!old)return;
+ const other=[...pointers.values()].find(q=>q.pointerId!==e.pointerId);
+ const div=other?2:1;pan((e.clientX-old.clientX)/div,(e.clientY-old.clientY)/div);pointers.set(e.pointerId,e);
+ if(other){const dist=p=>Math.hypot(p.clientX-other.clientX,p.clientY-other.clientY),r=map.getBoundingClientRect();
+ adjust(dist(e)/Math.max(1,dist(old)),(other.clientX+e.clientX-r.width)/2-r.left,(other.clientY+e.clientY-r.height)/2-r.top)}else redraw()};
+map.onkeydown=e=>{const moves={ArrowRight:[-40,0],ArrowLeft:[40,0],ArrowDown:[0,-40],ArrowUp:[0,40]};
+ if(moves[e.key]){e.preventDefault();pan(...moves[e.key]);redraw()}else if(e.key==='Home')fit();else if('+-='.includes(e.key))adjust(e.key==='-'?.5:2)};
+}
+navigation($('map'),adjust,panMap,fit,()=>draw(true));
+navigation($('path'),zoomPath,panPath,fitPath,encoding);
+</script></body></html>
