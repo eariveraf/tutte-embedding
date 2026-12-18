@@ -3,7 +3,7 @@ using Base64
 # Write standalone HTML and an embeddable script from the same sampled walk.
 # The binary arrays use zero-based indices in JS.
 function export_map(path, bdry, bulk, edges, adj, center;
-                    output=get(ENV,"TUTTE_HTML",joinpath(@__DIR__,"tutte.html")),
+                    output=get(ENV,"TUTTE_HTML",joinpath(dirname(@__DIR__),"tutte.html")),
                     js_output=joinpath(dirname(output),"tutte-viewer.js"))
     abspath(output) == abspath(js_output) && error("The two output paths must differ.")
     b = length(bdry)

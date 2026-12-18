@@ -256,5 +256,5 @@ adj = to_adj_list(simple_edges, n)
 
 # export_map written by GPT-6.3 Astra
 println("exporting map...")
-include("export_map.jl")
+include("viewer-by-gpt-6.3-astra/export_map.jl")
 export_map(path, bdry, bulk, simple_edges, adj, center)
