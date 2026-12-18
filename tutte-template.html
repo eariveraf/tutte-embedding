@@ -5,8 +5,8 @@
 *{box-sizing:border-box}body{margin:0;color:#182c46;font:14px/1.4 system-ui,sans-serif;background:white}main{max-width:1380px;margin:0 auto;padding:clamp(10px,2vw,24px)}.frame{border:1px solid #ced9e4;border-radius:0;overflow:hidden;background:#fff}
 .pane{min-width:0;padding:14px 16px 8px}
 h2{margin:0;font-size:16px;letter-spacing:-.3px}small,.muted{color:#51647c;font-size:12px}header,.bar,.view,.legend{display:flex;align-items:center;gap:8px}header,.legend{justify-content:space-between;flex-wrap:wrap}header{margin-bottom:6px}
-.chart{position:relative;width:100%;aspect-ratio:1;max-height:max(300px,calc(100dvh - 210px))}
-canvas{position:absolute;inset:0;width:100%;height:100%}#map,#path{touch-action:none;cursor:grab}#map:active,#path:active{cursor:grabbing}
+.chart{overflow:hidden;position:relative;width:100%;aspect-ratio:1;max-height:max(300px,calc(100dvh - 210px))}
+canvas{position:absolute;inset:0;width:100%;height:100%}#graph{will-change:transform;pointer-events:none}#map,#path{touch-action:none;cursor:grab}#map:active,#path:active{cursor:grabbing}
 button,select{background:white;color:#1b3958;font:inherit;font-size:13px;font-weight:520;border:1px solid #cdd8e3;border-radius:0;min-height:32px;padding:4px 9px;cursor:pointer}
 button:hover,select:hover{background:#e7eff7}button:focus-visible,input:focus-visible,canvas:focus-visible{outline:2px solid #147d99;outline-offset:1px}
 .legend{font-size:12px;margin:10px 0 5px;min-height:30px;gap:4px}.key:before{content:'';display:inline-block;width:9px;height:9px;background:#ce4609;border-radius:50%;margin-right:5px}.bar{padding:12px 14px;background:#f5f8fb;border-top:1px solid #dce3ec;flex-wrap:wrap;gap:10px}
@@ -107,18 +107,148 @@ function setup(id){const el=$(id),w=el.clientWidth,h=el.clientHeight,d=Math.min(
  el.width=Math.round(w*d);el.height=Math.round(h*d);
  const c=el.getContext('2d');c.scale(d,d);ctx[id]=c;dim[id]=[w,h];}
 function coords(){const [w,h]=dim.map;return [w,h,(Math.min(w,h)/2-10)*zoom]}
-function graph(){
- const c=ctx.graph,[w,h,s]=coords();c.clearRect(0,0,w,h);
+// Bucket edges by projected length. Keep sewing order within each bucket
+// so that consecutive groups usually occupy a small part of the disk.
+function buildIndex(){
+ const n=edges.length/2,order=new Uint32Array(n),sizes=new Uint8Array(n);
+ const offsets=new Uint32Array(34),blocks=[];
+ for(let i=0;i<n;i++){
+  const a=2*edges[2*i],b=2*edges[2*i+1];
+  const len=Math.abs(z[a]-z[b])+Math.abs(z[a+1]-z[b+1]);
+  const bin=Math.max(0,Math.min(32,Math.ceil(-Math.log2(len))));
+  sizes[i]=bin;offsets[bin+1]++;
+ }
+ for(let i=1;i<offsets.length;i++)offsets[i]+=offsets[i-1];
+ const next=offsets.slice();
+ for(let i=0;i<n;i++)order[next[sizes[i]]++]=2*i;
+ for(let bin=0;bin<=32;bin++){
+  for(let start=offsets[bin];start<offsets[bin+1];start+=64){
+   const stop=Math.min(start+64,offsets[bin+1]);
+   let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity;
+   for(let j=start;j<stop;j++){
+    const k=order[j],a=2*edges[k],b=2*edges[k+1];
+    left=Math.min(left,z[a],z[b]);right=Math.max(right,z[a],z[b]);
+    bottom=Math.min(bottom,z[a+1],z[b+1]);top=Math.max(top,z[a+1],z[b+1]);
+   }
+   blocks.push({start,stop,left,right,bottom,top,limit:bin===0?Infinity:2**(1-bin)});
+  }
+ }
+ return {blocks,order};
+}
+const index=buildIndex();
+let cache=null;
+function setupMap(){
+ setup('map');
+ const [w,h]=dim.map,el=$('graph');
+ const pad=Math.min(180,Math.ceil(Math.min(w,h)*.3));
+ el.style.width=(w+2*pad)+'px';el.style.height=(h+2*pad)+'px';
+ setup('graph');cache=null;
+}
+function graph(w,h,s){
+ const c=ctx.graph;c.clearRect(0,0,w,h);
  c.lineWidth=1.3;c.strokeStyle='#55738c';c.beginPath();c.arc(w/2-cx*s,h/2+cy*s,s,0,2*Math.PI);c.stroke();
  c.lineWidth=.75;c.strokeStyle='#346aab';c.beginPath();
- for(let k=0;k<edges.length;k+=2){
-  const a=2*edges[k],b=2*edges[k+1],x1=w/2+(z[a]-cx)*s,y1=h/2-(z[a+1]-cy)*s,x2=w/2+(z[b]-cx)*s,y2=h/2-(z[b+1]-cy)*s;
-  if((x1<0&&x2<0)||(x1>w&&x2>w)||(y1<0&&y2<0)||(y1>h&&y2>h)||Math.abs(x1-x2)+Math.abs(y1-y2)<.08)continue;
-  c.moveTo(x1,y1);c.lineTo(x2,y2)
- } c.stroke();
+ const dx=(w/2+2)/s,dy=(h/2+2)/s;
+ for(const block of index.blocks){
+  if(block.limit*s<.08)break;
+  if(block.left>cx+dx||block.right<cx-dx||block.bottom>cy+dy||block.top<cy-dy)continue;
+  for(let j=block.start;j<block.stop;j++){
+   const k=index.order[j],a=2*edges[k],b=2*edges[k+1];
+   const x1=w/2+(z[a]-cx)*s,y1=h/2+(z[a+1]-cy)*-s,x2=w/2+(z[b]-cx)*s,y2=h/2+(z[b+1]-cy)*-s;
+   if((x1<0&&x2<0)||(x1>w&&x2>w)||(y1<0&&y2<0)||(y1>h&&y2>h)||Math.abs(x1-x2)+Math.abs(y1-y2)<.08)continue;
+   c.moveTo(x1,y1);c.lineTo(x2,y2)
+  }
+ }
+ c.stroke();
  c.fillStyle='#143f72';for(let k=0;k<2*B;k+=2){const x=w/2+(z[k]-cx)*s,y=h/2-(z[k+1]-cy)*s;if(x>=0&&x<w&&y>=0&&y<h){c.beginPath();c.arc(x,y,2.2,0,7);c.fill()}}
- $('zoom').textContent=zoom.toLocaleString('en-US',{maximumFractionDigits:1})+'×'
+ $('zoom').textContent=zoom.toLocaleString('en-US',{maximumFractionDigits:1})+'×';
 }
+function moveMap(w,h,s){
+ const [W,H]=dim.graph,padX=(W-w)/2,padY=(H-h)/2;
+ if(!cache||cache.s!==s||step<cache.step||Math.abs(cache.x-cx)*s>padX||Math.abs(cache.y-cy)*s>padY){
+  graph(W,H,s);cache={x:cx,y:cy,s,step:0};
+ }
+ const c=ctx.graph;
+ if(step>cache.step){
+  c.beginPath();
+  for(let j=cache.step;j<=step;j++){
+   const i=2*walk[j],x=W/2+(z[i]-cache.x)*s,y=H/2-(z[i+1]-cache.y)*s;
+   if(j===cache.step)c.moveTo(x,y);else c.lineTo(x,y);
+  }
+  c.strokeStyle=orange;c.lineWidth=2.1;c.lineJoin=c.lineCap='round';c.stroke();c.lineCap='butt';
+  cache.step=step;
+ }
+ const x=(cache.x-cx)*s-padX,y=(cy-cache.y)*s-padY;
+ $('graph').style.transform='translate3d('+x+'px,'+y+'px,0)';
+}
+let pendingMap=0;
+function requestMap(){
+ if(!pendingMap)pendingMap=requestAnimationFrame(()=>{pendingMap=0;if($('encoding').hidden)draw(true)});
+}
+const colors=['#0a9187','#098785','#107f88','#15758a','#1c6b8e','#1b5983','#204e77','#223e6c'];
+const stride=xmax+1,rows=ymax+1;
+let lattice,preview,queued=0;
+function queuePath(){
+ if(!queued)queued=requestAnimationFrame(()=>{queued=0;if(!$('encoding').hidden)encoding()});
+}
+// Store the last color on each undirected unit edge. Low and high nibbles
+// represent edges going right and up respectively.
+function indexWalk(){
+ lattice=new Uint8Array(stride*rows);
+ let from=xy[0];
+ for(let j=0;j<8;j++){
+  const end=Math.floor((j+1)*steps.length/8);
+  for(let i=Math.floor(j*steps.length/8)+1;i<=end;i++){
+   const to=xy[2*i]+stride*xy[2*i+1],k=Math.min(from,to);
+   if(Math.abs(to-from)===1)lattice[k]=(lattice[k]&240)|(j+1);
+   else lattice[k]=(lattice[k]&15)|((j+1)<<4);
+   from=to;
+  }
+ }
+}
+// At subpixel lattice spacing cache a raster at the nearest useful resolution.
+function overview(div){
+ if(preview?.div===div)return preview.canvas;
+ const canvas=document.createElement('canvas');
+ canvas.width=Math.ceil(stride/div);canvas.height=Math.ceil(rows/div);
+ const g=canvas.getContext('2d'),im=g.createImageData(canvas.width,canvas.height);
+ const cells=new Uint8Array(canvas.width*canvas.height);
+ for(let y=0;y<rows;y++){
+  const row=(canvas.height-1-Math.floor(y/div))*canvas.width;
+  for(let x=0;x<stride;x++){
+   const edge=lattice[y*stride+x];if(!edge)continue;
+   const k=row+Math.floor(x/div);
+   cells[k]=Math.max(cells[k],edge&15,edge>>4);
+  }
+ }
+ const rgb=colors.map(s=>parseInt(s.slice(1),16));
+ for(let k=0;k<cells.length;k++)if(cells[k]){
+  const v=rgb[cells[k]-1];im.data[4*k]=v>>16;im.data[4*k+1]=(v>>8)&255;im.data[4*k+2]=v&255;im.data[4*k+3]=255;
+ }
+ g.putImageData(im,0,0);preview={div,canvas};return canvas;
+}
+function drawWalk(c,w,h,ox,oy,s){
+ if(!lattice)indexWalk();
+ if(s<1){
+  const div=Math.max(1,2**Math.floor(Math.log2(.95/s))),img=overview(div);
+  const size=div*s;
+  c.drawImage(img,ox-s/2,oy+s/2-img.height*size,img.width*size,img.height*size);
+  return;
+ }
+ const left=Math.max(0,Math.floor(-ox/s)-1),right=Math.min(xmax,Math.ceil((w-ox)/s)+1);
+ const bottom=Math.max(0,Math.floor((oy-h)/s)-1),top=Math.min(ymax,Math.ceil(oy/s)+1);
+ const width=Math.min(1.6,s),half=width/2;
+ for(let y=bottom;y<=top;y++){
+  const py=oy-y*s-half;
+  for(let x=left;x<=right;x++){
+   const edge=lattice[y*stride+x];if(!edge)continue;
+   const px=ox+x*s-half;
+   if(edge&15){c.fillStyle=colors[(edge&15)-1];c.fillRect(px,py,s+width,width)}
+   if(edge>>4){c.fillStyle=colors[(edge>>4)-1];c.fillRect(px,py-s,width,s+width)}
+  }
+ }
+}
+
 let pathZoom=1,pathX=0,pathY=0;
 function pathScale(){
  const [w,h]=dim.path,pad=w<220?18:52;
@@ -131,7 +261,7 @@ function zoomPath(f,x=0,y=0){
  if(next===1)return fitPath();
  const ratio=pathZoom/next-1,compact=dim.path[0]<220;
  panPath((x-(compact?0:10))*ratio,(y+(compact?0:7))*ratio);
- pathZoom=next;encoding();
+ pathZoom=next;queuePath();
 }
 function encoding(){
  const c=ctx.path,[w,h]=dim.path,compact=w<220,sc=pathScale();
@@ -145,9 +275,7 @@ function encoding(){
  for(let j=0;j<=xmax;j+=tick){c.beginPath();c.moveTo(ox+j*sc,oy);c.lineTo(ox+j*sc,oy-ymax*sc);c.stroke();c.textAlign='center';c.fillText(j,ox+j*sc,oy+17)}
  for(let j=0;j<=ymax;j+=tick){c.beginPath();c.moveTo(ox,oy-j*sc);c.lineTo(ox+xmax*sc,oy-j*sc);c.stroke();c.textAlign='right';if(j)c.fillText(j,ox-7,oy-j*sc+4)}
  }
- c.lineWidth=Math.max(.8,Math.min(1.6,sc));c.lineJoin='round';
- const colors=['#0a9187','#098785','#107f88','#15758a','#1c6b8e','#1b5983','#204e77','#223e6c'];
- for(let j=0;j<colors.length;j++){const a=Math.floor(j*steps.length/8),b=Math.floor((j+1)*steps.length/8);c.beginPath();c.moveTo(px(a),py(a));for(let i=a+1;i<=b;i++)c.lineTo(px(i),py(i));c.strokeStyle=colors[j];c.stroke()}
+ drawWalk(c,w,h,ox,oy,sc);
  dot(c,px(0),py(0),4,colors[0]);
  dot(c,px(steps.length),py(steps.length),4,colors[7]);
 }
@@ -174,10 +302,8 @@ function draw(redraw=false,now=performance.now()){
  }
  const c=ctx.map,[w,h,s]=coords(),a=2*walk[step];
 
- if(redraw)graph();
- c.clearRect(0,0,w,h);c.beginPath();
- for(let j=0;j<=step;j++){const i=2*walk[j];c.lineTo(w/2+(z[i]-cx)*s,h/2-(z[i+1]-cy)*s)}
- c.strokeStyle=orange;c.lineWidth=2.1;c.lineJoin='round';c.stroke();
+ moveMap(w,h,s);
+ c.clearRect(0,0,w,h);
  dot(c,w/2+(z[a]-cx)*s,h/2-(z[a+1]-cy)*s,5.5,orange);
  $('count').textContent=fmt(step)+' / '+fmt(end);$('time').value=step
 }
@@ -192,7 +318,7 @@ $('switchView').onclick=()=>{
  resize();
 };
 function resize(){
- if($('encoding').hidden){setup('graph');setup('map');draw(true)}
+ if($('encoding').hidden){setupMap();draw(true)}
  else{setup('path');encoding()}
 
  if(parent!==window&&!document.fullscreenElement)parent.postMessage({tutteHeight:document.querySelector('main').offsetHeight},'*')}
@@ -208,7 +334,7 @@ function updateSpeed(){
 $('speed').oninput=updateSpeed;
 updateSpeed();
 function frame(now){if(!playing)return;credit+=Math.min(100,now-last)*stepsPerSecond/1000;last=now;
- if(credit>=1){step=Math.min(end,step+Math.floor(credit));credit%=1;draw()}
+ if(credit>=1){step=Math.min(end,step+Math.floor(credit));credit%=1;if(!cameraFrame||step===end)draw()}
  if(step===end)pause();else raf=requestAnimationFrame(frame)}
 $('play').onclick=()=>{if(playing)return pause();if(step===end)step=0;last=performance.now();credit=0;playing=true;$('play').textContent='Ⅱ Pause';raf=requestAnimationFrame(frame)};
 $('time').oninput=()=>{step=+$('time').value;pause();draw()};
@@ -217,7 +343,7 @@ $('home').onclick=()=>$('encoding').hidden?fit():fitPath();$('reset').onclick=()
 $('follow').onclick=()=>{setFollow(!following());if(following()&&zoom===1)zoom=6;draw(true)};
 $('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.();
 if(!document.fullscreenEnabled)$('full').hidden=true;
-function adjust(f,x=0,y=0){const s=coords()[2],next=Math.max(1,Math.min(1e7,zoom*f));cx+=x/s*(1-zoom/next);cy-=y/s*(1-zoom/next);zoom=next;if(zoom===1){cx=cy=0;setFollow(false)}draw(true)}
+function adjust(f,x=0,y=0){const s=coords()[2],next=Math.max(1,Math.min(1e7,zoom*f));cx+=x/s*(1-zoom/next);cy-=y/s*(1-zoom/next);zoom=next;if(zoom===1){cx=cy=0;setFollow(false)}requestMap()}
 
 function panMap(x,y){setFollow(false);cx-=x/coords()[2];cy+=y/coords()[2]}
 function navigation(map,adjust,pan,fit,redraw){
@@ -234,6 +360,6 @@ map.onpointermove=e=>{const old=pointers.get(e.pointerId);if(!old)return;
 map.onkeydown=e=>{const moves={ArrowRight:[-40,0],ArrowLeft:[40,0],ArrowDown:[0,-40],ArrowUp:[0,40]};
  if(moves[e.key]){e.preventDefault();pan(...moves[e.key]);redraw()}else if(e.key==='Home')fit();else if('+-='.includes(e.key))adjust(e.key==='-'?.5:2)};
 }
-navigation($('map'),adjust,panMap,fit,()=>draw(true));
-navigation($('path'),zoomPath,panPath,fitPath,encoding);
+navigation($('map'),adjust,panMap,fit,requestMap);
+navigation($('path'),zoomPath,panPath,fitPath,queuePath);
 </script></body></html>
